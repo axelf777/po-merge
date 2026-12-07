@@ -57,6 +57,19 @@ def run_merge_test(base_entries, ours_entries, theirs_entries, config=None):
         theirs_path.unlink()
 
 
+
+def run_conflicting_merge(base_entries, ours_entries, theirs_entries):
+    """Merge with strategy 'none' and return the exit code and the text written to ours."""
+    paths = [save_po_to_temp(create_po_file(entries)) for entries in (base_entries, ours_entries, theirs_entries)]
+    config = MergeConfig()
+    config.strategy = 'none'
+    try:
+        result = merge_po_files(*(str(path) for path in paths), config)
+        return result, paths[1].read_text()
+    finally:
+        for path in paths:
+            path.unlink()
+
 def test_new_entries_added_in_different_branches():
     base = [
         POEntry(msgid='hello', msgstr='hej'),
@@ -171,54 +184,80 @@ def test_strategy_none_raises_on_conflicts():
         theirs_path.unlink()
 
 
-def test_entry_deleted_in_ours_modified_in_theirs():
+def create_delete_vs_modify_scenario():
     base = [
         POEntry(msgid='hello', msgstr='hej'),
         POEntry(msgid='old', msgstr='gammal'),
     ]
-
-    ours = [
+    deleted = [
         POEntry(msgid='hello', msgstr='hej'),
     ]
-
-    theirs = [
+    modified = [
         POEntry(msgid='hello', msgstr='hej'),
         POEntry(msgid='old', msgstr='föråldrad'),
     ]
-
-    expected = {
-        'hello': 'hej',
-        'old': 'föråldrad',
-    }
-
-    merged_po = run_merge_test(base, ours, theirs)
-    merged_entries = {entry.msgid: entry.msgstr for entry in merged_po if entry.msgid}
-    assert merged_entries == expected
+    return base, deleted, modified
 
 
-def test_entry_modified_in_ours_deleted_in_theirs():
+def test_entry_deleted_in_ours_modified_in_theirs_is_a_conflict():
+    base, deleted, modified = create_delete_vs_modify_scenario()
+
+    result, merged_text = run_conflicting_merge(base, deleted, modified)
+
+    assert result == 1
+    assert '<<<<<<< MERGE CONFLICT\n# (entry deleted on this side)\n=======\n' in merged_text
+    assert 'msgstr "föråldrad"' in merged_text
+
+
+def test_entry_modified_in_ours_deleted_in_theirs_is_a_conflict():
+    base, deleted, modified = create_delete_vs_modify_scenario()
+
+    result, merged_text = run_conflicting_merge(base, modified, deleted)
+
+    assert result == 1
+    assert '=======\n# (entry deleted on this side)\n>>>>>>> THEIRS' in merged_text
+    assert 'msgstr "föråldrad"' in merged_text
+
+
+def test_delete_vs_modify_follows_strategy():
+    base, deleted, modified = create_delete_vs_modify_scenario()
+
+    config = MergeConfig()
+    config.strategy = 'theirs'
+    merged_po = run_merge_test(base, deleted, modified, config)
+    assert {e.msgid: e.msgstr for e in merged_po} == {'hello': 'hej', 'old': 'föråldrad'}
+
+    config.strategy = 'ours'
+    merged_po = run_merge_test(base, deleted, modified, config)
+    assert {e.msgid: e.msgstr for e in merged_po} == {'hello': 'hej'}
+
+
+def test_entry_deleted_in_ours_unchanged_in_theirs_stays_deleted():
     base = [
         POEntry(msgid='hello', msgstr='hej'),
         POEntry(msgid='old', msgstr='gammal'),
     ]
-
     ours = [
         POEntry(msgid='hello', msgstr='hej'),
-        POEntry(msgid='old', msgstr='föråldrad'),
     ]
 
+    merged_po = run_merge_test(base, ours, base)
+
+    assert [e.msgid for e in merged_po] == ['hello']
+
+
+def test_entry_unchanged_in_ours_deleted_in_theirs_stays_deleted():
+    base = [
+        POEntry(msgid='hello', msgstr='hej'),
+        POEntry(msgid='old', msgstr='gammal'),
+    ]
     theirs = [
         POEntry(msgid='hello', msgstr='hej'),
     ]
 
-    expected = {
-        'hello': 'hej',
-        'old': 'föråldrad',
-    }
+    merged_po = run_merge_test(base, base, theirs)
 
-    merged_po = run_merge_test(base, ours, theirs)
-    merged_entries = {entry.msgid: entry.msgstr for entry in merged_po if entry.msgid}
-    assert merged_entries == expected
+    assert [e.msgid for e in merged_po] == ['hello']
 
 
 def test_entry_deleted_in_both_branches():
@@ -390,30 +429,34 @@ def test_metadata_handling():
         theirs_path.unlink()
 
 
-def test_entry_order_is_normalized():
+def test_entry_order_of_ours_is_kept():
     base = [
         POEntry(msgid='zebra', msgstr='zebra'),
         POEntry(msgid='apple', msgstr='äpple'),
+        POEntry(msgid='mango', msgstr='mango'),
     ]
 
     ours = [
-        POEntry(msgid='apple', msgstr='äpple'),
         POEntry(msgid='zebra', msgstr='zebra'),
         POEntry(msgid='banana', msgstr='banan'),
+        POEntry(msgid='apple', msgstr='äpple'),
+        POEntry(msgid='mango', msgstr='mango'),
     ]
 
     theirs = [
         POEntry(msgid='zebra', msgstr='zebra'),
-        POEntry(msgid='cherry', msgstr='körsbär'),
-        POEntry(msgid='apple', msgstr='äpple'),
+        POEntry(msgid='apple', msgstr='äpple, ändrad'),
+        POEntry(msgid='mango', msgstr='mango'),
     ]
 
     merged_po = run_merge_test(base, ours, theirs)
 
-    msgids_in_order = [e.msgid for e in merged_po if e.msgid]
-
-    expected_order = ['apple', 'banana', 'cherry', 'zebra']
-    assert msgids_in_order == expected_order, f"Expected {expected_order}, got {msgids_in_order}"
+    assert [(e.msgid, e.msgstr) for e in merged_po] == [
+        ('zebra', 'zebra'),
+        ('banana', 'banan'),
+        ('apple', 'äpple, ändrad'),
+        ('mango', 'mango'),
+    ]
 
 
 def test_obsolete_entry_preserved():
@@ -603,38 +646,40 @@ def test_prefer_non_fuzzy_disabled():
     assert hello_entry.fuzzy == True
 
 
-def test_comprehensive_sorting():
-    base = []
+def test_new_theirs_entries_follow_their_neighbour_in_theirs():
+    base = [
+        POEntry(msgid='zebra', msgstr='sebra'),
+        POEntry(msgid='banana', msgstr='banan', msgctxt='fruit'),
+    ]
 
     ours = [
         POEntry(msgid='zebra', msgstr='sebra'),
         POEntry(msgid='banana', msgstr='banan', msgctxt='fruit'),
-        POEntry(msgid='banana', msgstr='banankurva', msgctxt='plantain'),
+        POEntry(msgid='kiwi', msgstr='kiwi'),
         POEntry(msgid='obsolete_one', msgstr='föråldrad ett', obsolete=True),
     ]
 
     theirs = [
         POEntry(msgid='apple', msgstr='äpple'),
+        POEntry(msgid='zebra', msgstr='sebra'),
         POEntry(msgid='banana', msgstr='banan split', msgctxt='dessert'),
         POEntry(msgid='obsolete_three', msgstr='föråldrad tre', obsolete=True),
+        POEntry(msgid='banana', msgstr='banan', msgctxt='fruit'),
+        POEntry(msgid='cherry', msgstr='körsbär'),
         POEntry(msgid='obsolete_two', msgstr='föråldrad två', obsolete=True),
     ]
 
     merged_po = run_merge_test(base, ours, theirs)
 
-    active_entries = [e for e in merged_po if e.msgid and not e.obsolete]
-    obsolete_entries = [e for e in merged_po if e.msgid and e.obsolete]
-
-    active_order = [(e.msgid, e.msgctxt) for e in active_entries]
-    expected_active_order = [
+    active_order = [(e.msgid, e.msgctxt) for e in merged_po if not e.obsolete]
+    assert active_order == [
         ('apple', None),
+        ('zebra', None),
         ('banana', 'dessert'),
         ('banana', 'fruit'),
-        ('banana', 'plantain'),
-        ('zebra', None),
-    ]
-    assert active_order == expected_active_order, f"Active order: {active_order}"
+        ('cherry', None),
+        ('kiwi', None),
+    ], f"Active order: {active_order}"
 
-    obsolete_order = [e.msgid for e in obsolete_entries]
-    expected_obsolete_order = ['obsolete_one', 'obsolete_three', 'obsolete_two']
-    assert obsolete_order == expected_obsolete_order, f"Obsolete order: {obsolete_order}"
+    obsolete_order = [e.msgid for e in merged_po if e.obsolete]
+    assert obsolete_order == ['obsolete_three', 'obsolete_two', 'obsolete_one'], f"Obsolete order: {obsolete_order}"
