@@ -429,34 +429,30 @@ def test_metadata_handling():
         theirs_path.unlink()
 
 
-def test_entry_order_of_ours_is_kept():
+def test_entry_order_is_normalized():
     base = [
         POEntry(msgid='zebra', msgstr='zebra'),
         POEntry(msgid='apple', msgstr='äpple'),
-        POEntry(msgid='mango', msgstr='mango'),
     ]
 
     ours = [
+        POEntry(msgid='apple', msgstr='äpple'),
         POEntry(msgid='zebra', msgstr='zebra'),
         POEntry(msgid='banana', msgstr='banan'),
-        POEntry(msgid='apple', msgstr='äpple'),
-        POEntry(msgid='mango', msgstr='mango'),
     ]
 
     theirs = [
         POEntry(msgid='zebra', msgstr='zebra'),
-        POEntry(msgid='apple', msgstr='äpple, ändrad'),
-        POEntry(msgid='mango', msgstr='mango'),
+        POEntry(msgid='cherry', msgstr='körsbär'),
+        POEntry(msgid='apple', msgstr='äpple'),
     ]
 
     merged_po = run_merge_test(base, ours, theirs)
 
-    assert [(e.msgid, e.msgstr) for e in merged_po] == [
-        ('zebra', 'zebra'),
-        ('banana', 'banan'),
-        ('apple', 'äpple, ändrad'),
-        ('mango', 'mango'),
-    ]
+    msgids_in_order = [e.msgid for e in merged_po if e.msgid]
+
+    expected_order = ['apple', 'banana', 'cherry', 'zebra']
+    assert msgids_in_order == expected_order, f"Expected {expected_order}, got {msgids_in_order}"
 
 
 def test_obsolete_entry_preserved():
@@ -646,40 +642,38 @@ def test_prefer_non_fuzzy_disabled():
     assert hello_entry.fuzzy == True
 
 
-def test_new_theirs_entries_follow_their_neighbour_in_theirs():
-    base = [
-        POEntry(msgid='zebra', msgstr='sebra'),
-        POEntry(msgid='banana', msgstr='banan', msgctxt='fruit'),
-    ]
+def test_comprehensive_sorting():
+    base = []
 
     ours = [
         POEntry(msgid='zebra', msgstr='sebra'),
         POEntry(msgid='banana', msgstr='banan', msgctxt='fruit'),
-        POEntry(msgid='kiwi', msgstr='kiwi'),
+        POEntry(msgid='banana', msgstr='banankurva', msgctxt='plantain'),
         POEntry(msgid='obsolete_one', msgstr='föråldrad ett', obsolete=True),
     ]
 
     theirs = [
         POEntry(msgid='apple', msgstr='äpple'),
-        POEntry(msgid='zebra', msgstr='sebra'),
         POEntry(msgid='banana', msgstr='banan split', msgctxt='dessert'),
         POEntry(msgid='obsolete_three', msgstr='föråldrad tre', obsolete=True),
-        POEntry(msgid='banana', msgstr='banan', msgctxt='fruit'),
-        POEntry(msgid='cherry', msgstr='körsbär'),
         POEntry(msgid='obsolete_two', msgstr='föråldrad två', obsolete=True),
     ]
 
     merged_po = run_merge_test(base, ours, theirs)
 
-    active_order = [(e.msgid, e.msgctxt) for e in merged_po if not e.obsolete]
-    assert active_order == [
+    active_entries = [e for e in merged_po if e.msgid and not e.obsolete]
+    obsolete_entries = [e for e in merged_po if e.msgid and e.obsolete]
+
+    active_order = [(e.msgid, e.msgctxt) for e in active_entries]
+    expected_active_order = [
         ('apple', None),
-        ('zebra', None),
         ('banana', 'dessert'),
         ('banana', 'fruit'),
-        ('cherry', None),
-        ('kiwi', None),
-    ], f"Active order: {active_order}"
+        ('banana', 'plantain'),
+        ('zebra', None),
+    ]
+    assert active_order == expected_active_order, f"Active order: {active_order}"
 
-    obsolete_order = [e.msgid for e in merged_po if e.obsolete]
-    assert obsolete_order == ['obsolete_three', 'obsolete_two', 'obsolete_one'], f"Obsolete order: {obsolete_order}"
+    obsolete_order = [e.msgid for e in obsolete_entries]
+    expected_obsolete_order = ['obsolete_one', 'obsolete_three', 'obsolete_two']
+    assert obsolete_order == expected_obsolete_order, f"Obsolete order: {obsolete_order}"
