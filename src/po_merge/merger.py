@@ -50,38 +50,6 @@ def entry_to_text(entry):
     return str(entry)
 
 
-def unique_keys_in_file_order(entries):
-    return list(dict.fromkeys(get_unique_entry_key(entry) for entry in entries))
-
-
-def order_merged_keys(ours_entries, theirs_entries, merged_keys):
-    """Keep the file order of ours, so a merge only changes the lines that really changed.
-
-    An entry that only theirs has goes right after the entry it follows in theirs.
-    When no kept entry comes before it in theirs, it goes before all ours entries.
-    """
-    kept_ours_keys = [key for key in unique_keys_in_file_order(ours_entries) if key in merged_keys]
-    kept_ours_set = set(kept_ours_keys)
-
-    leading_keys = []
-    keys_after_anchor = {}
-    anchor = None
-    for key in unique_keys_in_file_order(theirs_entries):
-        if key in kept_ours_set:
-            anchor = key
-        elif key in merged_keys:
-            if anchor is None:
-                leading_keys.append(key)
-            else:
-                keys_after_anchor.setdefault(anchor, []).append(key)
-
-    ordered_keys = list(leading_keys)
-    for key in kept_ours_keys:
-        ordered_keys.append(key)
-        ordered_keys.extend(keys_after_anchor.get(key, []))
-    return ordered_keys
-
-
 def format_merge_conflicts(merge_conflicts):
     if not merge_conflicts:
         return ""
@@ -144,7 +112,7 @@ def merge_po_files(base_path, ours_path, theirs_path, config):
     all_keys = set(base_dict.keys()) | set(ours_dict.keys()) | set(theirs_dict.keys())
 
     merge_conflicts = []
-    merged_by_key = {}
+    merged_entries = []
 
     for key in all_keys:
         base_entry = base_dict.get(key)
@@ -155,17 +123,15 @@ def merge_po_files(base_path, ours_path, theirs_path, config):
             merged_entry = decide_entry(base_entry, ours_entry, theirs_entry, config)
 
             if merged_entry is not None:
-                merged_by_key[key] = merged_entry
+                merged_entries.append(merged_entry)
         except UnresolvedConflict as e:
             merge_conflicts.append((e.ours_entry, e.theirs_entry))
 
-    ordered_keys = order_merged_keys(
-        ours_result['valid_entries'], theirs_result['valid_entries'], merged_by_key
-    )
-    merged_entries = [merged_by_key[key] for key in ordered_keys]
-
     active_entries = [e for e in merged_entries if not e.obsolete]
     obsolete_entries = [e for e in merged_entries if e.obsolete]
+
+    active_entries.sort(key=lambda e: (e.msgid, e.msgctxt or ''))
+    obsolete_entries.sort(key=lambda e: (e.msgid, e.msgctxt or ''))
 
     merged_po = POFile()
     if config.strategy == 'theirs':

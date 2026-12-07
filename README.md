@@ -26,7 +26,7 @@ When there's a real conflict and no preference has been set, po-merge appends co
 
 If one branch deleted an entry and the other branch left it unchanged, the entry stays deleted. If the other branch changed it, that's a conflict, which `--strategy` can resolve like any other.
 
-po-merge keeps the entry order of your branch, so a merge only touches the lines that really changed. An entry that only the other branch has goes right after the entry it follows there. Excluded/commented out entries are kept underneath the active ones, and the conflicted entries are all at the bottom.
+po-merge sorts the entries alphabetically by their 'msgid', excluded/commented out entries are added underneath the active ones, and the conflicted entries are all at the bottom.
 
 ## Options
 
